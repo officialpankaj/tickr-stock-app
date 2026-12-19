@@ -4,7 +4,10 @@
     <option name="autoReloadType" value="SELECTIVE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="6c5bb69a-eab3-4571-93c6-7736576240e4" name="Changes" comment="" />
+    <list default="true" id="6c5bb69a-eab3-4571-93c6-7736576240e4" name="Changes" comment="">
+      <change beforePath="$PROJECT_DIR$/.gitignore" beforeDir="false" afterPath="$PROJECT_DIR$/.gitignore" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+    </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
@@ -47,6 +50,7 @@
     "node.js.selected.package.eslint": "(autodetect)",
     "node.js.selected.package.tslint": "(autodetect)",
     "nodejs_package_manager_path": "npm",
+    "prettierjs.PrettierConfiguration.Package": "G:\\Portfolio Projects\\stocks-app\\node_modules\\prettier",
     "settings.editor.selected.configurable": "preferences.sourceCode.HTML",
     "to.speed.mode.migration.done": "true",
     "ts.external.directory.path": "G:\\Portfolio Projects\\stocks-app\\node_modules\\typescript\\lib",
@@ -83,7 +87,7 @@
       <option name="presentableId" value="Default" />
       <updated>1797666697678</updated>
       <workItem from="1797666698791" duration="1761000" />
-      <workItem from="1797674156633" duration="2451000" />
+      <workItem from="1797674156633" duration="2833000" />
     </task>
     <servers />
   </component>

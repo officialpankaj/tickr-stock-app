@@ -1,0 +1,10 @@
+import React from "react";
+
+const Layout = ({ children }: { children: React.ReactNode }) => {
+  return (
+    <main className="min-h-screen text-gray-400">
+      <div className="container p-0!">{children}</div>
+    </main>
+  );
+};
+export default Layout;

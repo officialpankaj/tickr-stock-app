@@ -23,8 +23,10 @@
 # misc
 .DS_Store
 *.pem
-/.idea/
 .idea/workspace.xml
+.idea/usage.statistics.xml
+.idea/shelf/
+.idea/dictionaries/
 
 # debug
 npm-debug.log*

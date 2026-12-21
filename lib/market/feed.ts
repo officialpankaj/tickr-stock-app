@@ -42,8 +42,8 @@ export class MarketFeed {
   private readonly dirty = new Set<StockSymbol>();
   private readonly random: () => number;
   private readonly schedule: (flush: () => void) => void;
-  private readonly initialStats: FeedStats = { running: false, rate: DEFAULT_TICK_RATE, ticksPerSec: 0 };
-  private stats = this.initialStats;
+  private stats: FeedStats = { running: false, rate: DEFAULT_TICK_RATE, ticksPerSec: 0 };
+  private readonly serverStats: FeedStats = { ...this.stats, running: true };
   private flushQueued = false;
   private restored = false;
   private timer?: ReturnType<typeof setInterval>;
@@ -75,7 +75,8 @@ export class MarketFeed {
   };
 
   getStats = () => this.stats;
-  getInitialStats = () => this.initialStats;
+  /** Server/hydration value. The feed starts on mount, so render it as live to avoid a "paused" flicker. */
+  getInitialStats = () => this.serverStats;
 
   subscribeStats = (listener: () => void) => {
     this.statsListeners.add(listener);

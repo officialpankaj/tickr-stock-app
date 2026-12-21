@@ -107,3 +107,62 @@ describe("MarketFeed tick rate", () => {
     expect(feed.getStats().rate).toBe(1);
   });
 });
+
+describe("MarketFeed quotes for several stocks", () => {
+  // random() = 0 always ticks the first stock, RELIANCE
+  const reliance = () => new MarketFeed({ random: () => 0, schedule: (flush) => flush() });
+
+  it("returns the quotes in the order asked for", () => {
+    const quotes = syncFeed().getQuotes(["TCS", "RELIANCE"]);
+    expect(quotes.map((q) => q.symbol)).toEqual(["TCS", "RELIANCE"]);
+  });
+
+  it("returns the same array until one of its stocks ticks", () => {
+    const feed = reliance();
+    const set = ["RELIANCE", "TCS"] as const;
+    const first = feed.getQuotes(set);
+    expect(feed.getQuotes(set)).toBe(first);
+
+    feed.tick();
+    const second = feed.getQuotes(set);
+    expect(second).not.toBe(first);
+    expect(second[0].seq).toBe(1);
+    expect(feed.getQuotes(set)).toBe(second);
+  });
+
+  it("is not invalidated by ticks of stocks outside the set", () => {
+    const feed = reliance();
+    const tcsOnly = feed.getQuotes(["TCS"]);
+    feed.tick(); // RELIANCE
+    expect(feed.getQuotes(["TCS"])).toBe(tcsOnly);
+  });
+
+  it("handles an empty set", () => {
+    const feed = reliance();
+    expect(feed.getQuotes([])).toEqual([]);
+    expect(feed.getQuotes([])).toBe(feed.getQuotes([]));
+  });
+
+  it("gives the untouched starting quotes for hydration", () => {
+    const feed = reliance();
+    feed.tick();
+    expect(feed.getInitialQuotes(["RELIANCE"])[0].seq).toBe(0);
+  });
+
+  it("subscribeMany hears ticks of any stock in the set, and only those", () => {
+    const feed = reliance();
+    const listener = vi.fn();
+    const off = feed.subscribeMany(["RELIANCE", "TCS"], listener);
+    feed.tick(); // RELIANCE
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    const other = vi.fn();
+    feed.subscribeMany(["TCS", "INFY"], other);
+    feed.tick(); // RELIANCE again
+    expect(other).not.toHaveBeenCalled();
+
+    off();
+    feed.tick();
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+});

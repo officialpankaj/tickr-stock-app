@@ -40,6 +40,8 @@ export class MarketFeed {
   private readonly listeners = new Map<StockSymbol, Set<() => void>>();
   private readonly statsListeners = new Set<() => void>();
   private readonly dirty = new Set<StockSymbol>();
+  private readonly quoteLists = new Map<string, readonly Quote[]>(); // last array handed out per set of symbols
+  private readonly initialLists = new Map<string, readonly Quote[]>();
   private readonly random: () => number;
   private readonly schedule: (flush: () => void) => void;
   private stats: FeedStats = { running: false, rate: DEFAULT_TICK_RATE, ticksPerSec: 0 };
@@ -72,6 +74,20 @@ export class MarketFeed {
     if (!set) this.listeners.set(symbol, (set = new Set()));
     set.add(listener);
     return () => void set.delete(listener);
+  };
+
+  /**
+   * The quotes for several stocks as one array, which stays the same object until one of them
+   * ticks, so it can be a React snapshot. Lets a view that depends on all of them (a sorted
+   * holdings list) re-render once per frame instead of once per stock.
+   */
+  getQuotes = (symbols: readonly StockSymbol[]) => this.stable(this.quoteLists, symbols, this.getQuote);
+  getInitialQuotes = (symbols: readonly StockSymbol[]) => this.stable(this.initialLists, symbols, this.getInitialQuote);
+
+  /** Calls `listener` whenever any of `symbols` ticks (once per ticked symbol in a frame). */
+  subscribeMany = (symbols: readonly StockSymbol[], listener: () => void) => {
+    const unsubscribes = symbols.map((s) => this.subscribe(s, listener));
+    return () => unsubscribes.forEach((off) => off());
   };
 
   getStats = () => this.stats;
@@ -144,6 +160,20 @@ export class MarketFeed {
       this.lastSave = now;
     }
   };
+
+  /** The same array as last time when every quote in it is unchanged. */
+  private stable(
+    cache: Map<string, readonly Quote[]>,
+    symbols: readonly StockSymbol[],
+    pick: (symbol: StockSymbol) => Quote,
+  ) {
+    const key = symbols.join(",");
+    const next = symbols.map(pick);
+    const previous = cache.get(key);
+    if (previous && previous.every((q, i) => q === next[i])) return previous;
+    cache.set(key, next);
+    return next;
+  }
 
   private markDirty(symbol: StockSymbol) {
     this.dirty.add(symbol);

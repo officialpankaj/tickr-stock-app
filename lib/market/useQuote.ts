@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { marketFeed } from "@/lib/market/feed";
 import type { StockSymbol } from "@/lib/market/stocks";
 
@@ -9,6 +9,21 @@ export const useQuote = (symbol: StockSymbol) => {
     subscribe,
     () => marketFeed.getQuote(symbol),
     () => marketFeed.getInitialQuote(symbol),
+  );
+};
+
+/**
+ * Live quotes for several stocks, in the order given. For a view that depends on all of them
+ * together (e.g. a list sorted by P&L); it re-renders once per frame when any of them ticks.
+ */
+export const useQuotes = (symbols: readonly StockSymbol[]) => {
+  const key = symbols.join(",");
+  const list = useMemo(() => (key ? (key.split(",") as StockSymbol[]) : []), [key]);
+  const subscribe = useCallback((cb: () => void) => marketFeed.subscribeMany(list, cb), [list]);
+  return useSyncExternalStore(
+    subscribe,
+    () => marketFeed.getQuotes(list),
+    () => marketFeed.getInitialQuotes(list),
   );
 };
 

@@ -73,6 +73,54 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* dense tables shared by every view */
+@layer components {
+  .data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+  }
+  .data-table th {
+    padding: 5px 6px;
+    border-bottom: 1px solid var(--line);
+    color: var(--mut);
+    font: 600 10px var(--font-sans);
+    letter-spacing: 0.06em;
+    text-align: right;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .data-table td {
+    padding: 7px 6px;
+    border-bottom: 1px solid var(--grid);
+    text-align: right;
+    white-space: nowrap;
+  }
+  .data-table :is(th, td):first-child {
+    text-align: left;
+  }
+}
+
+/* price tick: a brief glow in the direction of the move */
+@keyframes flash-up {
+  from {
+    color: var(--up);
+    text-shadow: 0 0 8px var(--up);
+  }
+}
+@keyframes flash-dn {
+  from {
+    color: var(--dn);
+    text-shadow: 0 0 8px var(--dn);
+  }
+}
+@utility flash-up {
+  animation: flash-up 0.9s ease-out;
+}
+@utility flash-dn {
+  animation: flash-dn 0.9s ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

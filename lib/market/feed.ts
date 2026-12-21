@@ -14,7 +14,14 @@ export type FeedStats = Readonly<{ running: boolean; rate: number; ticksPerSec: 
 export const DEFAULT_TICK_RATE = 10; // ticks/sec across all 10 stocks
 export const MAX_TICK_RATE = 200;
 
-const BAND = 0.1; // NSE-style price band: stay within ±10% of previous close
+const BAND_DIVISOR = 10; // NSE-style price band: stay within ±10% (1/10) of previous close
+
+/** The lowest and highest price a stock can reach today: ±10% of previous close, on the ₹0.05 grid. */
+export const priceBand = (prevClose: number) => {
+  const reach = Math.floor(prevClose / BAND_DIVISOR / TICK_PAISE) * TICK_PAISE;
+  return { low: prevClose - reach, high: prevClose + reach };
+};
+
 const VOLATILITY = 0.0001; // largest single move ≈ 0.01% of price
 const PUMP_MS = 50;
 const SAVE_MS = 2000;
@@ -40,6 +47,7 @@ export class MarketFeed {
   private readonly listeners = new Map<StockSymbol, Set<() => void>>();
   private readonly statsListeners = new Set<() => void>();
   private readonly dirty = new Set<StockSymbol>();
+  private readonly tickListeners = new Set<(quote: Quote) => void>();
   private readonly quoteLists = new Map<string, readonly Quote[]>(); // last array handed out per set of symbols
   private readonly initialLists = new Map<string, readonly Quote[]>();
   private readonly random: () => number;
@@ -83,6 +91,15 @@ export class MarketFeed {
    */
   getQuotes = (symbols: readonly StockSymbol[]) => this.stable(this.quoteLists, symbols, this.getQuote);
   getInitialQuotes = (symbols: readonly StockSymbol[]) => this.stable(this.initialLists, symbols, this.getInitialQuote);
+
+  /**
+   * Calls `listener` with the new quote on every single tick, as it happens. Unlike `subscribe`,
+   * which batches a frame's worth, nothing is skipped: for logic that must not miss a price.
+   */
+  subscribeTicks = (listener: (quote: Quote) => void) => {
+    this.tickListeners.add(listener);
+    return () => void this.tickListeners.delete(listener);
+  };
 
   /** Calls `listener` whenever any of `symbols` ticks (once per ticked symbol in a frame). */
   subscribeMany = (symbols: readonly StockSymbol[], listener: () => void) => {
@@ -138,11 +155,19 @@ export class MarketFeed {
     const maxSteps = Math.max(1, Math.round((q.ltp * VOLATILITY) / TICK_PAISE));
     const move = (1 + Math.floor(this.random() * maxSteps)) * TICK_PAISE;
     let dir: 1 | -1 = this.random() < 0.5 ? -1 : 1;
-    if (Math.abs(q.ltp + dir * move - q.prevClose) > q.prevClose * BAND) dir = dir === 1 ? -1 : 1;
+    if (Math.abs(q.ltp + dir * move - q.prevClose) > q.prevClose / BAND_DIVISOR) dir = dir === 1 ? -1 : 1;
 
-    this.quotes.set(symbol, { ...q, ltp: q.ltp + dir * move, dir, seq: q.seq + 1 });
+    const next: Quote = { ...q, ltp: q.ltp + dir * move, dir, seq: q.seq + 1 };
+    this.quotes.set(symbol, next);
     this.ticksSinceStats++;
     this.markDirty(symbol);
+    for (const listener of this.tickListeners) {
+      try {
+        listener(next);
+      } catch (error) {
+        console.error("tick listener failed", error); // one bad listener must not stop the feed
+      }
+    }
   };
 
   private pump = () => {
@@ -219,7 +244,7 @@ export class MarketFeed {
       const valid =
         Number.isSafeInteger(ltp) &&
         (ltp as number) % TICK_PAISE === 0 &&
-        Math.abs((ltp as number) - q.prevClose) <= q.prevClose * BAND;
+        Math.abs((ltp as number) - q.prevClose) <= q.prevClose / BAND_DIVISOR;
       if (!valid) continue;
       this.quotes.set(q.symbol, { ...q, ltp: ltp as number });
       this.markDirty(q.symbol);

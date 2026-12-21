@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { MarketFeed, MAX_TICK_RATE } from "@/lib/market/feed";
+import { MarketFeed, MAX_TICK_RATE, priceBand } from "@/lib/market/feed";
 import { STOCKS } from "@/lib/market/stocks";
 
 // Small seeded PRNG so runs are repeatable.
@@ -164,5 +164,84 @@ describe("MarketFeed quotes for several stocks", () => {
     off();
     feed.tick();
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("MarketFeed per-tick subscription", () => {
+  it("hears every tick, even when several land in one frame", () => {
+    let queued: (() => void) | undefined;
+    const feed = new MarketFeed({ random: () => 0, schedule: (flush) => (queued = flush) });
+    const seen: number[] = [];
+    const batched = vi.fn();
+    feed.subscribeTicks((q) => seen.push(q.seq));
+    feed.subscribe("RELIANCE", batched);
+
+    for (let i = 0; i < 5; i++) feed.tick();
+    queued!();
+
+    expect(seen).toEqual([1, 2, 3, 4, 5]); // nothing skipped
+    expect(batched).toHaveBeenCalledTimes(1); // while the UI listener got one update for the frame
+  });
+
+  it("passes the quote as it is after the tick", () => {
+    const feed = new MarketFeed({ random: () => 0, schedule: (flush) => flush() });
+    const quotes: { symbol: string; ltp: number }[] = [];
+    feed.subscribeTicks((q) => quotes.push({ symbol: q.symbol, ltp: q.ltp }));
+    feed.tick();
+    expect(quotes).toEqual([{ symbol: "RELIANCE", ltp: feed.getQuote("RELIANCE").ltp }]);
+  });
+
+  it("stops after unsubscribe", () => {
+    const feed = new MarketFeed({ random: () => 0, schedule: (flush) => flush() });
+    const listener = vi.fn();
+    const off = feed.subscribeTicks(listener);
+    feed.tick();
+    off();
+    feed.tick();
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps ticking when a listener throws", () => {
+    const feed = new MarketFeed({ random: () => 0, schedule: (flush) => flush() });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const after = vi.fn();
+    feed.subscribeTicks(() => {
+      throw new Error("boom");
+    });
+    feed.subscribeTicks(after);
+
+    feed.tick();
+    feed.tick();
+
+    expect(after).toHaveBeenCalledTimes(2);
+    expect(feed.getQuote("RELIANCE").seq).toBe(2);
+    error.mockRestore();
+  });
+});
+
+describe("priceBand", () => {
+  it("is ±10% of previous close on the ₹0.05 grid", () => {
+    expect(priceBand(145230)).toEqual({ low: 130710, high: 159750 });
+    expect(priceBand(41260)).toEqual({ low: 37135, high: 45385 });
+    for (const { prevClose } of STOCKS) {
+      const { low, high } = priceBand(prevClose);
+      expect(low % 5).toBe(0);
+      expect(high % 5).toBe(0);
+      expect(low).toBeLessThan(prevClose);
+      expect(high).toBeGreaterThan(prevClose);
+    }
+  });
+
+  it("contains every price the feed produces", () => {
+    const feed = syncFeed(99);
+    for (let i = 0; i < 100_000; i++) {
+      feed.tick();
+    }
+    for (const { symbol, prevClose } of STOCKS) {
+      const { low, high } = priceBand(prevClose);
+      const { ltp } = feed.getQuote(symbol);
+      expect(ltp).toBeGreaterThanOrEqual(low);
+      expect(ltp).toBeLessThanOrEqual(high);
+    }
   });
 });

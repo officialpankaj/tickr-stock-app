@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Barlow_Semi_Condensed, Inter, JetBrains_Mono } from "next/font/google";
+import AlertWatcher from "@/components/alerts/AlertWatcher";
 import FeedRunner from "@/components/market/FeedRunner";
 import TicketHost from "@/components/ticket/TicketHost";
 import Rail from "@/components/shell/Rail";
@@ -32,6 +33,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body className="grid min-h-screen grid-cols-[56px_minmax(0,1fr)] max-md:grid-cols-1 max-md:content-start">
         <FeedRunner />
+        <AlertWatcher />
         <Rail />
         <div className="min-w-0">
           <TopBar />

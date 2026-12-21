@@ -1,3 +1,13 @@
+import {
+  browserChannel,
+  browserLocks,
+  LEAD_LOCK,
+  type ChannelLike,
+  type Command,
+  type FeedMessage,
+  type LocksLike,
+  type TickData,
+} from "@/lib/market/feedLink";
 import { TICK_PAISE } from "@/lib/market/money";
 import { STOCKS, type StockSymbol } from "@/lib/market/stocks";
 
@@ -31,15 +41,27 @@ type Options = {
   random?: () => number;
   /** How a batch of updates is delivered; a frame by default so React renders at most once per frame. */
   schedule?: (flush: () => void) => void;
+  /** How tabs reach each other and agree on who generates prices; the browser's by default. */
+  channel?: () => ChannelLike | undefined;
+  locks?: () => LocksLike | undefined;
 };
 
 const nextFrame = (fn: () => void) =>
   typeof requestAnimationFrame === "function" ? requestAnimationFrame(fn) : queueMicrotask(fn);
 
+const toTickData = ({ symbol, ltp, dir, seq }: Quote): TickData => ({ symbol, ltp, dir, seq });
+
 /**
- * In-browser mock market data: the only source of prices in the app.
- * Ticks are generated on a timer, kept in a Map, and pushed to per-symbol
- * subscribers once per animation frame, so a tick re-renders only that symbol's cells.
+ * In-browser mock market data: the only source of prices in the app, in every open tab.
+ *
+ * One tab (the leader) generates ticks on a timer and broadcasts them; the other tabs (followers)
+ * apply what they receive, so all tabs show the same prices. The leader is chosen with the Web Locks
+ * API and is the tab being looked at, since a background tab's timers are throttled by the browser.
+ * If the leader closes, a waiting tab takes over from the prices it has already received. Without
+ * those APIs, a tab simply runs its own feed.
+ *
+ * Ticks are kept in a Map and pushed to per-symbol subscribers once per animation frame, so a tick
+ * re-renders only that symbol's cells.
  */
 export class MarketFeed {
   private readonly quotes = new Map<StockSymbol, Quote>();
@@ -52,10 +74,20 @@ export class MarketFeed {
   private readonly initialLists = new Map<string, readonly Quote[]>();
   private readonly random: () => number;
   private readonly schedule: (flush: () => void) => void;
+  private readonly makeChannel: () => ChannelLike | undefined;
+  private readonly getLocks: () => LocksLike | undefined;
   private stats: FeedStats = { running: false, rate: DEFAULT_TICK_RATE, ticksPerSec: 0 };
   private readonly serverStats: FeedStats = { ...this.stats, running: true };
   private flushQueued = false;
   private restored = false;
+  private connected = false;
+  private role: "leader" | "follower" = "leader"; // a lone tab leads itself
+  private link?: ChannelLike;
+  private locks?: LocksLike;
+  private waitingForLead?: AbortController;
+  private leadRequest = 0; // which lock request is current, so an old one finishing late can't undo a newer one
+  private releaseLead?: () => void;
+  private outbox: TickData[] = [];
   private timer?: ReturnType<typeof setInterval>;
   private lastPump = 0;
   private due = 0;
@@ -63,13 +95,25 @@ export class MarketFeed {
   private lastStats = 0;
   private lastSave = 0;
 
-  constructor({ random = Math.random, schedule = nextFrame }: Options = {}) {
+  constructor({
+    random = Math.random,
+    schedule = nextFrame,
+    channel = browserChannel,
+    locks = browserLocks,
+  }: Options = {}) {
     this.random = random;
     this.schedule = schedule;
+    this.makeChannel = channel;
+    this.getLocks = locks;
     for (const { symbol, prevClose } of STOCKS) {
       this.quotes.set(symbol, { symbol, ltp: prevClose, prevClose, dir: 0, seq: 0 });
     }
     this.initial = new Map(this.quotes);
+  }
+
+  /** Whether this tab is the one generating prices right now. */
+  get isLeader() {
+    return this.timer !== undefined;
   }
 
   getQuote = (symbol: StockSymbol) => this.quotes.get(symbol)!;
@@ -93,8 +137,9 @@ export class MarketFeed {
   getInitialQuotes = (symbols: readonly StockSymbol[]) => this.stable(this.initialLists, symbols, this.getInitialQuote);
 
   /**
-   * Calls `listener` with the new quote on every single tick, as it happens. Unlike `subscribe`,
-   * which batches a frame's worth, nothing is skipped: for logic that must not miss a price.
+   * Calls `listener` with the new quote on every single tick, as it happens, whether this tab
+   * generated it or received it. Unlike `subscribe`, which batches a frame's worth, nothing is
+   * skipped: for logic that must not miss a price.
    */
   subscribeTicks = (listener: (quote: Quote) => void) => {
     this.tickListeners.add(listener);
@@ -108,7 +153,7 @@ export class MarketFeed {
   };
 
   getStats = () => this.stats;
-  /** Server/hydration value. The feed starts on mount, so render it as live to avoid a "paused" flicker. */
+  /** Server/hydration value. The feed connects on mount, so render it as live to avoid a "paused" flicker. */
   getInitialStats = () => this.serverStats;
 
   subscribeStats = (listener: () => void) => {
@@ -116,28 +161,52 @@ export class MarketFeed {
     return () => void this.statsListeners.delete(listener);
   };
 
-  start = () => {
-    if (this.timer) return;
+  /** Joins the shared feed (or runs a feed of its own if tabs can't be coordinated). Call once per page. */
+  connect = () => {
+    if (this.connected) return;
+    this.connected = true;
     if (!this.restored) this.restore();
-    this.lastPump = this.lastStats = this.lastSave = performance.now();
-    this.due = 0;
-    this.timer = setInterval(this.pump, PUMP_MS);
-    window.addEventListener("pagehide", this.save);
     this.setStats({ running: true });
+    window.addEventListener("pagehide", this.save);
+
+    const locks = this.getLocks();
+    const link = locks ? this.makeChannel() : undefined;
+    if (!locks || !link) return this.becomeLeader();
+
+    this.role = "follower";
+    this.locks = locks;
+    this.link = link;
+    link.onmessage = (event) => this.receive(event.data);
+    document.addEventListener("visibilitychange", this.onVisibilityChange);
+    link.postMessage({ type: "hello" }); // if a leader exists, it answers with the current prices
+    this.requestLead(document.visibilityState === "visible");
   };
 
-  stop = () => {
-    if (!this.timer) return;
-    clearInterval(this.timer);
-    this.timer = undefined;
-    window.removeEventListener("pagehide", this.save);
+  /** Leaves the shared feed. If this tab was the leader, another open tab takes over. */
+  disconnect = () => {
+    if (!this.connected) return;
+    this.connected = false;
+    this.stepDown();
     this.save();
-    this.setStats({ running: false, ticksPerSec: 0 });
+    window.removeEventListener("pagehide", this.save);
+    document.removeEventListener("visibilitychange", this.onVisibilityChange);
+    this.waitingForLead?.abort();
+    this.waitingForLead = undefined;
+    this.leadRequest++; // any request still finishing belongs to the connection that just ended
+    this.releaseLead?.();
+    this.releaseLead = undefined;
+    if (this.link) {
+      this.link.onmessage = null;
+      this.link.close();
+    }
+    this.link = this.locks = undefined;
+    this.role = "leader";
   };
 
-  setRate = (rate: number) => {
-    this.setStats({ rate: Math.min(MAX_TICK_RATE, Math.max(1, Math.round(rate) || 1)) });
-  };
+  /** These three change the feed for every open tab. */
+  setRate = (rate: number) => this.command({ rate: Math.min(MAX_TICK_RATE, Math.max(1, Math.round(rate) || 1)) });
+  pause = () => this.command({ paused: true });
+  resume = () => this.command({ paused: false });
 
   /** Emits the ticks owed for `elapsedMs` at the current rate. */
   advance = (elapsedMs: number) => {
@@ -146,6 +215,7 @@ export class MarketFeed {
     const count = Math.floor(this.due);
     this.due -= count;
     for (let i = 0; i < count; i++) this.tick();
+    this.sendOutbox();
   };
 
   /** One price move on one random stock, in whole ₹0.05 steps, never zero. */
@@ -160,23 +230,20 @@ export class MarketFeed {
     const next: Quote = { ...q, ltp: q.ltp + dir * move, dir, seq: q.seq + 1 };
     this.quotes.set(symbol, next);
     this.ticksSinceStats++;
+    if (this.link) this.outbox.push(toTickData(next));
     this.markDirty(symbol);
-    for (const listener of this.tickListeners) {
-      try {
-        listener(next);
-      } catch (error) {
-        console.error("tick listener failed", error); // one bad listener must not stop the feed
-      }
-    }
+    this.notifyTick(next);
   };
 
   private pump = () => {
     const now = performance.now();
-    this.advance(now - this.lastPump);
+    if (this.stats.running) this.advance(now - this.lastPump);
     this.lastPump = now;
 
     if (now - this.lastStats >= 1000) {
-      this.setStats({ ticksPerSec: (this.ticksSinceStats * 1000) / (now - this.lastStats) });
+      const ticksPerSec = this.stats.running ? (this.ticksSinceStats * 1000) / (now - this.lastStats) : 0;
+      this.setStats({ ticksPerSec });
+      this.sendState();
       this.ticksSinceStats = 0;
       this.lastStats = now;
     }
@@ -185,6 +252,154 @@ export class MarketFeed {
       this.lastSave = now;
     }
   };
+
+  // --- leader election -------------------------------------------------------------------
+
+  /** Asks to be the leader. `steal` takes it from the current leader at once; otherwise this waits in line. */
+  private requestLead(steal: boolean) {
+    if (!this.locks || !this.connected) return;
+    this.waitingForLead?.abort(); // never wait in line twice
+    this.waitingForLead = undefined;
+    const request = ++this.leadRequest;
+
+    let options: { steal?: boolean; signal?: AbortSignal };
+    if (steal) {
+      options = { steal: true };
+    } else {
+      this.waitingForLead = new AbortController();
+      options = { signal: this.waitingForLead.signal };
+    }
+
+    let held = false;
+    this.locks
+      .request(
+        LEAD_LOCK,
+        options,
+        () =>
+          new Promise<void>((release) => {
+            held = true; // the lock is ours until `release` is called, or someone steals it
+            this.releaseLead = release;
+            this.becomeLeader();
+          }),
+      )
+      .catch(() => undefined) // cancelled while waiting, or stolen
+      .then(() => {
+        if (!held || request !== this.leadRequest) return; // cancelled, or superseded by a newer request
+        this.releaseLead = undefined;
+        if (!this.connected) return; // we let go on purpose
+        this.stepDown(); // another tab took over: follow it,
+        this.requestLead(false); // and wait in line in case it goes away
+      });
+  }
+
+  private becomeLeader() {
+    this.role = "leader";
+    this.waitingForLead = undefined;
+    this.lastPump = this.lastStats = this.lastSave = performance.now();
+    this.due = 0;
+    this.ticksSinceStats = 0;
+    this.timer ??= setInterval(this.pump, PUMP_MS);
+    this.sendState();
+  }
+
+  private stepDown() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+    this.outbox = [];
+    if (this.link) this.role = "follower";
+  }
+
+  /** The tab being looked at should lead: a background tab's timers are throttled to a crawl. */
+  private onVisibilityChange = () => {
+    if (document.visibilityState === "visible" && this.role === "follower") this.requestLead(true);
+  };
+
+  // --- messages --------------------------------------------------------------------------
+
+  private receive(message: FeedMessage) {
+    switch (message.type) {
+      case "hello":
+        if (this.role === "leader") {
+          this.send({ type: "snapshot", quotes: [...this.quotes.values()].map(toTickData), state: this.stats });
+        }
+        break;
+      case "snapshot":
+        if (this.role === "follower") {
+          this.applyTicks(message.quotes, false);
+          this.adopt(message.state);
+        }
+        break;
+      case "ticks":
+        if (this.role === "follower") this.applyTicks(message.ticks, true);
+        break;
+      case "state":
+        if (this.role === "follower") this.adopt(message.state);
+        break;
+      case "command":
+        if (this.role === "leader") this.apply(message.command);
+        break;
+    }
+  }
+
+  /** Shows ticks that the leader generated. Alerts hear them too, exactly as if generated here. */
+  private applyTicks(ticks: TickData[], notify: boolean) {
+    for (const t of ticks) {
+      const q = this.quotes.get(t.symbol);
+      if (!q) continue;
+      const next: Quote = { ...q, ltp: t.ltp, dir: t.dir, seq: t.seq };
+      this.quotes.set(t.symbol, next);
+      this.markDirty(t.symbol);
+      if (notify) this.notifyTick(next);
+    }
+  }
+
+  private adopt(state: FeedStats) {
+    this.stats = { ...state };
+    this.statsListeners.forEach((l) => l());
+  }
+
+  private send(message: FeedMessage) {
+    this.link?.postMessage(message);
+  }
+
+  private sendState() {
+    this.send({ type: "state", state: this.stats });
+  }
+
+  private sendOutbox() {
+    if (!this.outbox.length) return;
+    this.send({ type: "ticks", ticks: this.outbox });
+    this.outbox = [];
+  }
+
+  /** A change from this tab: the leader applies it, so a follower asks the leader to. */
+  private command(command: Command) {
+    if (this.role === "follower" && this.link) this.send({ type: "command", command });
+    else this.apply(command);
+  }
+
+  private apply(command: Command) {
+    if ("rate" in command) {
+      this.setStats({ rate: command.rate });
+    } else {
+      this.setStats({ running: !command.paused, ...(command.paused ? { ticksPerSec: 0 } : {}) });
+      this.lastPump = performance.now(); // time spent paused isn't owed as ticks
+      this.due = 0;
+    }
+    this.sendState();
+  }
+
+  // --- the rest --------------------------------------------------------------------------
+
+  private notifyTick(quote: Quote) {
+    for (const listener of this.tickListeners) {
+      try {
+        listener(quote);
+      } catch (error) {
+        console.error("tick listener failed", error); // one bad listener must not stop the feed
+      }
+    }
+  }
 
   /** The same array as last time when every quote in it is unchanged. */
   private stable(

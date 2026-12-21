@@ -46,7 +46,7 @@ const FeedControls = () => {
 
         <button
           type="button"
-          onClick={running ? marketFeed.stop : marketFeed.start}
+          onClick={running ? marketFeed.pause : marketFeed.resume}
           className={`justify-self-start ${chip} ${running ? "" : "border-amb/50 text-amb"}`}
         >
           {running ? "Pause feed" : "Resume feed"}

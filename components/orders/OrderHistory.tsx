@@ -1,11 +1,15 @@
 "use client";
 
-import type { MouseEvent } from "react";
+import { useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { buttonClass } from "@/components/ui/Button";
+import { RotateCcw } from "lucide-react";
+import Button, { buttonClass } from "@/components/ui/Button";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import Panel from "@/components/ui/Panel";
 import { formatOrderTimeShort } from "@/lib/account/format";
+import { STARTING_BALANCE } from "@/lib/account/model";
+import { accountStore } from "@/lib/account/store";
 import { useAccount } from "@/lib/account/useAccount";
 import { formatMoney } from "@/lib/market/money";
 
@@ -22,6 +26,7 @@ const Skeleton = () => (
 const OrderHistory = () => {
   const account = useAccount();
   const router = useRouter();
+  const [confirmReset, setConfirmReset] = useState(false);
 
   if (!account) return <Skeleton />;
 
@@ -34,6 +39,11 @@ const OrderHistory = () => {
     <Panel
       heading="Order history"
       note={orders.length ? `${orders.length} ${orders.length === 1 ? "order" : "orders"} · newest first` : undefined}
+      actions={
+        <Button onClick={() => setConfirmReset(true)} disabled={orders.length === 0}>
+          <RotateCcw size={13} aria-hidden /> Reset demo account
+        </Button>
+      }
     >
       {orders.length === 0 ? (
         <div className="grid justify-items-center gap-1 py-10 text-center">
@@ -87,6 +97,18 @@ const OrderHistory = () => {
           </tbody>
         </table>
       )}
+
+      <ConfirmDialog
+        open={confirmReset}
+        onOpenChange={setConfirmReset}
+        title="Reset demo account"
+        description={`Your wallet goes back to ${formatMoney(STARTING_BALANCE)} and all holdings and order history are cleared. This can't be undone.`}
+        confirmLabel="Reset"
+        onConfirm={() => {
+          accountStore.reset();
+          setConfirmReset(false);
+        }}
+      />
     </Panel>
   );
 };

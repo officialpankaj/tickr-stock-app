@@ -1,11 +1,7 @@
 import type { Metadata } from "next";
-import Panel from "@/components/ui/Panel";
+import HoldingsView from "@/components/holdings/HoldingsView";
 
 export const metadata: Metadata = { title: "Holdings" };
 
-const HoldingsPage = () => (
-  <Panel>
-    <p className="num text-mut">Nothing here yet.</p>
-  </Panel>
-);
+const HoldingsPage = () => <HoldingsView />;
 export default HoldingsPage;

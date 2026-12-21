@@ -30,6 +30,9 @@ export const initialAccount = (): Account => ({ balance: STARTING_BALANCE, holdi
 export const heldQty = (account: Account, symbol: StockSymbol) =>
   account.holdings.find((h) => h.symbol === symbol)?.qty ?? 0;
 
+/** Average cost per share, for display only: the exact figure is `invested`, which this rounds to the paisa. */
+export const averageCost = (h: Holding) => Math.round(h.invested / h.qty);
+
 type Parsed = { ok: true; qty: number } | { ok: false; error: string };
 
 /** Strict whole-number parsing, so "1e3", "1.5", "-2" and "abc" each get a clear reason. */

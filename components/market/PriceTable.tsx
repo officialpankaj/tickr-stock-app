@@ -1,14 +1,13 @@
 "use client";
 
-import { formatMoney, formatPct } from "@/lib/market/money";
+import { quoteDisplay } from "@/components/market/quoteDisplay";
 import { STOCKS, type Stock } from "@/lib/market/stocks";
 import { useQuote } from "@/lib/market/useQuote";
 
 // Each row subscribes to its own symbol, so a tick re-renders one row, never the table.
 const QuoteRow = ({ stock }: { stock: Stock }) => {
-  const { ltp, prevClose, dir, seq } = useQuote(stock.symbol);
-  const change = ltp - prevClose;
-  const tone = change > 0 ? "text-up" : change < 0 ? "text-dn" : "text-mut";
+  const quote = useQuote(stock.symbol);
+  const { price, change, pct, tone, flash } = quoteDisplay(quote);
 
   return (
     <tr className="hover:bg-panel2">
@@ -16,12 +15,12 @@ const QuoteRow = ({ stock }: { stock: Stock }) => {
       <td className="text-left text-mut max-sm:hidden">{stock.name}</td>
       <td className="num text-[12.5px] font-semibold">
         {/* a new key per tick restarts the CSS flash on just this cell */}
-        <span key={seq} className={seq === 0 ? undefined : dir > 0 ? "flash-up" : "flash-dn"}>
-          {formatMoney(ltp, { symbol: false })}
+        <span key={quote.seq} className={flash}>
+          {price}
         </span>
       </td>
-      <td className={`num ${tone}`}>{formatMoney(change, { symbol: false, sign: true })}</td>
-      <td className={`num ${tone}`}>{formatPct(change, prevClose)}</td>
+      <td className={`num ${tone}`}>{change}</td>
+      <td className={`num ${tone}`}>{pct}</td>
     </tr>
   );
 };

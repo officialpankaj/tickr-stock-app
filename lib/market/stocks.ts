@@ -13,3 +13,5 @@ export const STOCKS = [
 
 export type Stock = (typeof STOCKS)[number];
 export type StockSymbol = Stock["symbol"];
+
+export const STOCK_BY_SYMBOL = Object.fromEntries(STOCKS.map((s) => [s.symbol, s])) as Record<StockSymbol, Stock>;

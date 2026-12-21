@@ -6,6 +6,7 @@ import Button from "@/components/ui/Button";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import IconButton from "@/components/ui/IconButton";
 import Panel from "@/components/ui/Panel";
+import WatchlistTable from "@/components/watchlists/WatchlistTable";
 import WatchlistTabs, { PANEL_ID, tabId, type Editing } from "@/components/watchlists/WatchlistTabs";
 import { watchlistStore } from "@/lib/watchlists/store";
 import { useWatchlists } from "@/lib/watchlists/useWatchlists";
@@ -84,7 +85,7 @@ const WatchlistsView = () => {
           </div>
 
           <div id={PANEL_ID} role="tabpanel" aria-labelledby={tabId(active.id)} className="mt-3">
-            <p className="num text-mut">{active.symbols.length} stocks</p>
+            <WatchlistTable list={active} />
           </div>
         </>
       ) : (

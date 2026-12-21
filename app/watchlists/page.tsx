@@ -1,11 +1,7 @@
 import type { Metadata } from "next";
-import Panel from "@/components/ui/Panel";
+import WatchlistsView from "@/components/watchlists/WatchlistsView";
 
 export const metadata: Metadata = { title: "Watchlists" };
 
-const WatchlistsPage = () => (
-  <Panel>
-    <p className="num text-mut">Nothing here yet.</p>
-  </Panel>
-);
+const WatchlistsPage = () => <WatchlistsView />;
 export default WatchlistsPage;

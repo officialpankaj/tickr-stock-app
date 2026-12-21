@@ -1,0 +1,109 @@
+import { describe, expect, it, vi } from "vitest";
+import { MarketFeed, MAX_TICK_RATE } from "@/lib/market/feed";
+import { STOCKS } from "@/lib/market/stocks";
+
+// Small seeded PRNG so runs are repeatable.
+const seeded = (seed: number) => () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+const syncFeed = (seed = 1) => new MarketFeed({ random: seeded(seed), schedule: (flush) => flush() });
+
+describe("MarketFeed prices", () => {
+  it("stay positive, on the ₹0.05 grid and inside the ±10% band over many ticks", () => {
+    const feed = syncFeed(42);
+    for (let i = 0; i < 100_000; i++) feed.tick();
+
+    for (const { symbol, prevClose } of STOCKS) {
+      const { ltp } = feed.getQuote(symbol);
+      expect(Number.isSafeInteger(ltp)).toBe(true);
+      expect(ltp % 5).toBe(0);
+      expect(ltp).toBeGreaterThan(0);
+      expect(Math.abs(ltp - prevClose)).toBeLessThanOrEqual(prevClose * 0.1);
+    }
+  });
+
+  it("move on every tick and record the direction", () => {
+    const feed = syncFeed(7);
+    for (let i = 0; i < 1_000; i++) {
+      const before = STOCKS.map((s) => feed.getQuote(s.symbol));
+      feed.tick();
+      const changed = STOCKS.map((s) => feed.getQuote(s.symbol)).filter((q, j) => q !== before[j]);
+      expect(changed).toHaveLength(1);
+      const [q] = changed;
+      const prev = before.find((b) => b.symbol === q.symbol)!;
+      expect(Math.sign(q.ltp - prev.ltp)).toBe(q.dir);
+      expect(q.seq).toBe(prev.seq + 1);
+    }
+  });
+});
+
+describe("MarketFeed subscriptions", () => {
+  it("notify only the ticked symbol's subscribers", () => {
+    // random() = 0 always picks the first stock (RELIANCE)
+    const feed = new MarketFeed({ random: () => 0, schedule: (flush) => flush() });
+    const reliance = vi.fn();
+    const tcs = vi.fn();
+    feed.subscribe("RELIANCE", reliance);
+    feed.subscribe("TCS", tcs);
+
+    feed.tick();
+
+    expect(reliance).toHaveBeenCalledTimes(1);
+    expect(tcs).not.toHaveBeenCalled();
+  });
+
+  it("batch many ticks into one notification per flush", () => {
+    let queued: (() => void) | undefined;
+    const feed = new MarketFeed({ random: () => 0, schedule: (flush) => (queued = flush) });
+    const listener = vi.fn();
+    feed.subscribe("RELIANCE", listener);
+
+    for (let i = 0; i < 25; i++) feed.tick();
+    expect(listener).not.toHaveBeenCalled();
+    queued!();
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(feed.getQuote("RELIANCE").seq).toBe(25);
+  });
+
+  it("stop notifying after unsubscribe", () => {
+    const feed = new MarketFeed({ random: () => 0, schedule: (flush) => flush() });
+    const listener = vi.fn();
+    const unsubscribe = feed.subscribe("RELIANCE", listener);
+    unsubscribe();
+    feed.tick();
+    expect(listener).not.toHaveBeenCalled();
+  });
+});
+
+describe("MarketFeed tick rate", () => {
+  const totalTicks = (feed: MarketFeed) => STOCKS.reduce((n, s) => n + feed.getQuote(s.symbol).seq, 0);
+
+  it("emits rate × seconds ticks", () => {
+    const feed = syncFeed();
+    feed.setRate(50);
+    for (let i = 0; i < 20; i++) feed.advance(50); // 1 second in 50 ms pumps
+    expect(totalTicks(feed)).toBe(50);
+  });
+
+  it("caps catch-up after a long pause at one second of ticks", () => {
+    const feed = syncFeed();
+    feed.setRate(100);
+    feed.advance(60_000);
+    expect(totalTicks(feed)).toBe(100);
+  });
+
+  it("clamps the rate to 1..MAX_TICK_RATE", () => {
+    const feed = syncFeed();
+    feed.setRate(10_000);
+    expect(feed.getStats().rate).toBe(MAX_TICK_RATE);
+    feed.setRate(0);
+    expect(feed.getStats().rate).toBe(1);
+    feed.setRate(NaN);
+    expect(feed.getStats().rate).toBe(1);
+  });
+});

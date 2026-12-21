@@ -1,0 +1,199 @@
+import { TICK_PAISE } from "@/lib/market/money";
+import { STOCKS, type StockSymbol } from "@/lib/market/stocks";
+
+export type Quote = Readonly<{
+  symbol: StockSymbol;
+  ltp: number; // paise
+  prevClose: number; // paise
+  dir: -1 | 0 | 1; // direction of the last tick, 0 before the first
+  seq: number; // ticks seen for this symbol; changes on every update
+}>;
+
+export type FeedStats = Readonly<{ running: boolean; rate: number; ticksPerSec: number }>;
+
+export const DEFAULT_TICK_RATE = 10; // ticks/sec across all 10 stocks
+export const MAX_TICK_RATE = 200;
+
+const BAND = 0.1; // NSE-style price band: stay within ±10% of previous close
+const VOLATILITY = 0.0001; // largest single move ≈ 0.01% of price
+const PUMP_MS = 50;
+const SAVE_MS = 2000;
+const STORAGE_KEY = "tickr:prices";
+
+type Options = {
+  random?: () => number;
+  /** How a batch of updates is delivered; a frame by default so React renders at most once per frame. */
+  schedule?: (flush: () => void) => void;
+};
+
+const nextFrame = (fn: () => void) =>
+  typeof requestAnimationFrame === "function" ? requestAnimationFrame(fn) : queueMicrotask(fn);
+
+/**
+ * In-browser mock market data: the only source of prices in the app.
+ * Ticks are generated on a timer, kept in a Map, and pushed to per-symbol
+ * subscribers once per animation frame, so a tick re-renders only that symbol's cells.
+ */
+export class MarketFeed {
+  private readonly quotes = new Map<StockSymbol, Quote>();
+  private readonly initial: ReadonlyMap<StockSymbol, Quote>;
+  private readonly listeners = new Map<StockSymbol, Set<() => void>>();
+  private readonly statsListeners = new Set<() => void>();
+  private readonly dirty = new Set<StockSymbol>();
+  private readonly random: () => number;
+  private readonly schedule: (flush: () => void) => void;
+  private readonly initialStats: FeedStats = { running: false, rate: DEFAULT_TICK_RATE, ticksPerSec: 0 };
+  private stats = this.initialStats;
+  private flushQueued = false;
+  private restored = false;
+  private timer?: ReturnType<typeof setInterval>;
+  private lastPump = 0;
+  private due = 0;
+  private ticksSinceStats = 0;
+  private lastStats = 0;
+  private lastSave = 0;
+
+  constructor({ random = Math.random, schedule = nextFrame }: Options = {}) {
+    this.random = random;
+    this.schedule = schedule;
+    for (const { symbol, prevClose } of STOCKS) {
+      this.quotes.set(symbol, { symbol, ltp: prevClose, prevClose, dir: 0, seq: 0 });
+    }
+    this.initial = new Map(this.quotes);
+  }
+
+  getQuote = (symbol: StockSymbol) => this.quotes.get(symbol)!;
+
+  /** The pre-start quote, identical on server and client, for hydration. */
+  getInitialQuote = (symbol: StockSymbol) => this.initial.get(symbol)!;
+
+  subscribe = (symbol: StockSymbol, listener: () => void) => {
+    let set = this.listeners.get(symbol);
+    if (!set) this.listeners.set(symbol, (set = new Set()));
+    set.add(listener);
+    return () => void set.delete(listener);
+  };
+
+  getStats = () => this.stats;
+  getInitialStats = () => this.initialStats;
+
+  subscribeStats = (listener: () => void) => {
+    this.statsListeners.add(listener);
+    return () => void this.statsListeners.delete(listener);
+  };
+
+  start = () => {
+    if (this.timer) return;
+    if (!this.restored) this.restore();
+    this.lastPump = this.lastStats = this.lastSave = performance.now();
+    this.due = 0;
+    this.timer = setInterval(this.pump, PUMP_MS);
+    window.addEventListener("pagehide", this.save);
+    this.setStats({ running: true });
+  };
+
+  stop = () => {
+    if (!this.timer) return;
+    clearInterval(this.timer);
+    this.timer = undefined;
+    window.removeEventListener("pagehide", this.save);
+    this.save();
+    this.setStats({ running: false, ticksPerSec: 0 });
+  };
+
+  setRate = (rate: number) => {
+    this.setStats({ rate: Math.min(MAX_TICK_RATE, Math.max(1, Math.round(rate) || 1)) });
+  };
+
+  /** Emits the ticks owed for `elapsedMs` at the current rate. */
+  advance = (elapsedMs: number) => {
+    // A hidden tab's timer is throttled to ~1/s; catch up at most a second of ticks, not a burst.
+    this.due = Math.min(this.due + (elapsedMs * this.stats.rate) / 1000, this.stats.rate);
+    const count = Math.floor(this.due);
+    this.due -= count;
+    for (let i = 0; i < count; i++) this.tick();
+  };
+
+  /** One price move on one random stock, in whole ₹0.05 steps, never zero. */
+  tick = () => {
+    const { symbol } = STOCKS[Math.floor(this.random() * STOCKS.length)];
+    const q = this.quotes.get(symbol)!;
+    const maxSteps = Math.max(1, Math.round((q.ltp * VOLATILITY) / TICK_PAISE));
+    const move = (1 + Math.floor(this.random() * maxSteps)) * TICK_PAISE;
+    let dir: 1 | -1 = this.random() < 0.5 ? -1 : 1;
+    if (Math.abs(q.ltp + dir * move - q.prevClose) > q.prevClose * BAND) dir = dir === 1 ? -1 : 1;
+
+    this.quotes.set(symbol, { ...q, ltp: q.ltp + dir * move, dir, seq: q.seq + 1 });
+    this.ticksSinceStats++;
+    this.markDirty(symbol);
+  };
+
+  private pump = () => {
+    const now = performance.now();
+    this.advance(now - this.lastPump);
+    this.lastPump = now;
+
+    if (now - this.lastStats >= 1000) {
+      this.setStats({ ticksPerSec: (this.ticksSinceStats * 1000) / (now - this.lastStats) });
+      this.ticksSinceStats = 0;
+      this.lastStats = now;
+    }
+    if (now - this.lastSave >= SAVE_MS) {
+      this.save();
+      this.lastSave = now;
+    }
+  };
+
+  private markDirty(symbol: StockSymbol) {
+    this.dirty.add(symbol);
+    if (this.flushQueued) return;
+    this.flushQueued = true;
+    this.schedule(this.flush);
+  }
+
+  private flush = () => {
+    this.flushQueued = false;
+    const symbols = [...this.dirty];
+    this.dirty.clear();
+    for (const symbol of symbols) this.listeners.get(symbol)?.forEach((l) => l());
+  };
+
+  private setStats(patch: Partial<FeedStats>) {
+    this.stats = { ...this.stats, ...patch };
+    this.statsListeners.forEach((l) => l());
+  }
+
+  private save = () => {
+    const prices = Object.fromEntries([...this.quotes.values()].map((q) => [q.symbol, q.ltp]));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(prices));
+    } catch {
+      // storage full or blocked: prices just restart from previous close next visit
+    }
+  };
+
+  /** Continues from the last saved prices; anything malformed or off-grid is ignored. */
+  private restore() {
+    this.restored = true;
+    let saved: unknown;
+    try {
+      saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
+    } catch {
+      return;
+    }
+    if (!saved || typeof saved !== "object") return;
+
+    for (const q of this.quotes.values()) {
+      const ltp = (saved as Record<string, unknown>)[q.symbol];
+      const valid =
+        Number.isSafeInteger(ltp) &&
+        (ltp as number) % TICK_PAISE === 0 &&
+        Math.abs((ltp as number) - q.prevClose) <= q.prevClose * BAND;
+      if (!valid) continue;
+      this.quotes.set(q.symbol, { ...q, ltp: ltp as number });
+      this.markDirty(q.symbol);
+    }
+  }
+}
+
+export const marketFeed = new MarketFeed();

@@ -61,6 +61,7 @@ pnpm start      # serve the production build
 
 - **Money is whole paise.** Prices, balances, order values and P&L are integers (₹1 = 100) and only become rupees when displayed, so there is no floating-point drift. Prices move in ₹0.05 steps like NSE. Prices typed by the user are parsed from text without floats, and selling part of a holding reduces the invested amount in proportion with exact integer maths.
 - **One mock feed, outside React.** `lib/market/feed.ts` generates ticks on a timer, keeps the latest quote per stock, and notifies per-stock subscribers once per animation frame. Components read it through `useSyncExternalStore`, so a tick re-renders only the cells for that stock. Prices stay within ±10% of the previous close, and the latest prices survive a reload.
+- **One feed across tabs.** Every open tab shows the same prices. One tab (the leader) generates the ticks and broadcasts them over a `BroadcastChannel`; the others apply them. The leader is chosen with the Web Locks API and is the tab being looked at, because browsers throttle timers in background tabs. If the leader closes, a waiting tab takes over from the prices it already has. The tick rate and pause are shared too. Without those APIs a tab falls back to running its own feed.
 - **Alerts see every tick.** The UI gets one update per frame, so alerts use a separate per-tick subscription: a price that crosses a target and comes back within one frame still fires. Firing is atomic and one-shot. Storage is re-read, the alert is marked triggered, and it is written once, so a deleted or already-fired alert never fires, even from a stale tab.
 - **Persistence behind one small base class.** `lib/storage/persistedStore.ts` is shared by watchlists, the account and alerts. Keys are versioned, stored data is validated and repaired on load, every edit starts from a fresh read, and the `storage` event keeps other tabs in sync. Skeletons show until stored data is read, so there is no flash of an empty state and no hydration mismatch.
 - **Orders are atomic.** Wallet, holdings and order history are one record, so a trade is a single write. The price comes from the feed at the moment of submit, not from the number on screen. A per-ticket order id makes a double-click place one order, and because the balance is re-read before validating, two tabs can't spend the same money.
@@ -84,9 +85,10 @@ To see it yourself, set the tick rate on the Markets page and turn on **Paint fl
 
 ## Testing
 
-`pnpm test` runs 159 unit tests across 9 files. They cover:
+`pnpm test` runs 172 unit tests across 10 files. They cover:
 
 - price parsing and formatting, and the feed (price limits, per-stock and per-tick subscriptions, tick rate)
+- sharing the feed between tabs: one leader, followers seeing identical prices and every tick, shared rate and pause, hand-over when the leader closes, and the visible tab taking the lead
 - watchlist, account and alert logic: validation, persistence, repair of bad stored data, and two tabs editing at once
 - order rules: balance and holding checks, exact totals over many orders, double submits
 - holdings totals, sorting and the paused order
@@ -97,7 +99,7 @@ Each scenario in the assignment was also tried by hand in a real browser, includ
 ## Assumptions and limits
 
 - A sell credits the wallet at the executed price. There are no fees, margin or short selling.
-- Each browser tab runs its own mock feed, so two open tabs can show slightly different prices. Watchlists, the wallet, orders, holdings and alerts do sync between tabs.
+- Prices, the tick rate, watchlists, the wallet, orders, holdings and alerts are all shared between open tabs. An alert that fires shows its toast in the tab that sees it first, normally the one you are looking at.
 - Alerts are only checked while the app is open and the feed is running. A new alert must sit on the correct side of the current price and inside the day's ±10% range, otherwise it would fire at once or never.
 - "Reset demo account" on the Orders page puts the wallet back to ₹10,00,000 and clears holdings and orders. Watchlists and alerts can be deleted in their own screens.
 - Starting prices are indicative. Change and change % are measured against each stock's previous close.

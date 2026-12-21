@@ -6,6 +6,7 @@ import Button from "@/components/ui/Button";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import IconButton from "@/components/ui/IconButton";
 import Panel from "@/components/ui/Panel";
+import StockPicker from "@/components/watchlists/StockPicker";
 import WatchlistTable from "@/components/watchlists/WatchlistTable";
 import WatchlistTabs, { PANEL_ID, tabId, type Editing } from "@/components/watchlists/WatchlistTabs";
 import { watchlistStore } from "@/lib/watchlists/store";
@@ -75,6 +76,7 @@ const WatchlistsView = () => {
               onCancelEdit={() => setEditing(null)}
             />
             <div className="flex items-center gap-1">
+              <StockPicker list={active} />
               <IconButton label={`Rename ${active.name}`} onClick={() => setEditing({ kind: "rename", id: active.id })}>
                 <Pencil size={14} aria-hidden />
               </IconButton>

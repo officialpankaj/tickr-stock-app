@@ -1,5 +1,6 @@
 "use client";
 
+import StockPicker from "@/components/watchlists/StockPicker";
 import WatchlistRow, { COLUMNS } from "@/components/watchlists/WatchlistRow";
 import { STOCK_BY_SYMBOL } from "@/lib/market/stocks";
 import type { Watchlist } from "@/lib/watchlists/model";
@@ -12,6 +13,9 @@ const WatchlistTable = ({ list }: { list: Watchlist }) => {
       <div className="grid justify-items-center gap-1 py-10 text-center">
         <p className="font-tick text-[14px] font-bold tracking-[.06em] uppercase">This watchlist is empty</p>
         <p className="text-mut">Add stocks to see their live prices here.</p>
+        <div className="mt-2">
+          <StockPicker list={list} variant="primary" />
+        </div>
       </div>
     );
   }

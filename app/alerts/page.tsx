@@ -1,11 +1,7 @@
 import type { Metadata } from "next";
-import Panel from "@/components/ui/Panel";
+import AlertsView from "@/components/alerts/AlertsView";
 
 export const metadata: Metadata = { title: "Alerts" };
 
-const AlertsPage = () => (
-  <Panel>
-    <p className="num text-mut">Nothing here yet.</p>
-  </Panel>
-);
+const AlertsPage = () => <AlertsView />;
 export default AlertsPage;

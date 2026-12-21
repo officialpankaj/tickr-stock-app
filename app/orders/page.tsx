@@ -1,11 +1,7 @@
 import type { Metadata } from "next";
-import Panel from "@/components/ui/Panel";
+import OrderHistory from "@/components/orders/OrderHistory";
 
 export const metadata: Metadata = { title: "Orders" };
 
-const OrdersPage = () => (
-  <Panel>
-    <p className="num text-mut">Nothing here yet.</p>
-  </Panel>
-);
+const OrdersPage = () => <OrderHistory />;
 export default OrdersPage;

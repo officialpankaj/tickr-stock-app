@@ -6,20 +6,11 @@ import { useParams } from "next/navigation";
 import { CircleCheck } from "lucide-react";
 import Button, { buttonClass } from "@/components/ui/Button";
 import Panel from "@/components/ui/Panel";
+import { formatOrderTime } from "@/lib/account/format";
 import { useAccount } from "@/lib/account/useAccount";
 import { formatMoney } from "@/lib/market/money";
 import { STOCK_BY_SYMBOL } from "@/lib/market/stocks";
 import { openTicket } from "@/lib/ticket/ticketStore";
-
-export const formatOrderTime = (at: number) =>
-  new Date(at).toLocaleString("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
 
 const Row = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="flex items-baseline justify-between gap-4 border-b border-grid py-2 last:border-b-0">

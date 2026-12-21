@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Barlow_Semi_Condensed, Inter, JetBrains_Mono } from "next/font/google";
+import FeedRunner from "@/components/market/FeedRunner";
 import Rail from "@/components/shell/Rail";
 import TopBar from "@/components/shell/TopBar";
 import "./globals.css";
@@ -28,6 +29,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body className="grid min-h-screen grid-cols-[56px_minmax(0,1fr)] max-md:grid-cols-1 max-md:content-start">
+        <FeedRunner />
         <Rail />
         <div className="min-w-0">
           <TopBar />

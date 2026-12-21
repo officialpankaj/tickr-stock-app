@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Barlow_Semi_Condensed, Inter, JetBrains_Mono } from "next/font/google";
 import FeedRunner from "@/components/market/FeedRunner";
+import TicketHost from "@/components/ticket/TicketHost";
 import Rail from "@/components/shell/Rail";
 import TopBar from "@/components/shell/TopBar";
 import "./globals.css";
@@ -34,6 +35,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <div className="min-w-0">
           <TopBar />
           <main className="px-5 pb-6 max-md:px-3">{children}</main>
+          <TicketHost />
         </div>
       </body>
     </html>

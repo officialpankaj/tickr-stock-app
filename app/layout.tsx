@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { Barlow_Semi_Condensed, Inter, JetBrains_Mono } from "next/font/google";
+import Rail from "@/components/shell/Rail";
+import TopBar from "@/components/shell/TopBar";
 import "./globals.css";
 
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
@@ -7,7 +9,7 @@ const jetbrains = JetBrains_Mono({ variable: "--font-jetbrains", subsets: ["lati
 const barlow = Barlow_Semi_Condensed({ variable: "--font-barlow", subsets: ["latin"], weight: ["600", "700"] });
 
 export const metadata: Metadata = {
-  title: "Tickr",
+  title: { default: "Tickr", template: "%s · Tickr" },
   description: "Live prices, watchlists, orders, holdings and price alerts for 10 NSE stocks.",
 };
 
@@ -25,7 +27,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
-      <body>{children}</body>
+      <body className="grid min-h-screen grid-cols-[56px_minmax(0,1fr)] max-md:grid-cols-1 max-md:content-start">
+        <Rail />
+        <div className="min-w-0">
+          <TopBar />
+          <main className="px-5 pb-6 max-md:px-3">{children}</main>
+        </div>
+      </body>
     </html>
   );
 }

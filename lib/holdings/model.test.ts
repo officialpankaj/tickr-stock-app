@@ -3,6 +3,7 @@ import type { Holding } from "@/lib/account/model";
 import type { Quote } from "@/lib/market/feed";
 import { STOCKS, type StockSymbol } from "@/lib/market/stocks";
 import {
+  applyOrder,
   buildRows,
   DEFAULT_SORT,
   defaultDir,
@@ -161,5 +162,30 @@ describe("toggleSort", () => {
     expect(toggleSort({ key: "pnl", dir: "desc" }, "symbol")).toEqual({ key: "symbol", dir: "asc" });
     expect(toggleSort({ key: "symbol", dir: "asc" }, "value")).toEqual({ key: "value", dir: "desc" });
     expect(defaultDir("pnl")).toBe("desc");
+  });
+});
+
+describe("applyOrder", () => {
+  const held = [holding("TCS", 1, 100), holding("INFY", 1, 100), holding("ITC", 1, 100)];
+  const at = (prices: [number, number, number]) =>
+    buildRows(held, [quote("TCS", prices[0]), quote("INFY", prices[1]), quote("ITC", prices[2])]);
+  const symbols = (r: HoldingRow[]) => r.map((x) => x.symbol);
+
+  it("keeps a frozen order even after the P&L ranking changes", () => {
+    const frozen = symbols(sortRows(at([150, 120, 90]), DEFAULT_SORT)); // TCS, INFY, ITC
+    const later = at([100, 130, 170]); // live ranking is now ITC, INFY, TCS
+    expect(symbols(sortRows(later, DEFAULT_SORT))).toEqual(["ITC", "INFY", "TCS"]);
+    expect(symbols(applyOrder(later, frozen))).toEqual(["TCS", "INFY", "ITC"]);
+  });
+
+  it("puts rows that aren't in the order last, and ignores ones that are gone", () => {
+    const rows = at([150, 120, 90]);
+    expect(symbols(applyOrder(rows, ["ITC", "GONE" as StockSymbol]))).toEqual(["ITC", "TCS", "INFY"]);
+  });
+
+  it("returns a copy and handles empty input", () => {
+    const rows = at([150, 120, 90]);
+    expect(applyOrder(rows, symbols(rows))).not.toBe(rows);
+    expect(applyOrder([], ["TCS"])).toEqual([]);
   });
 });

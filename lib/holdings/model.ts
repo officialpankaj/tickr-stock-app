@@ -70,3 +70,9 @@ export const sortRows = (rows: readonly HoldingRow[], { key, dir }: Sort): Holdi
     return diff !== 0 ? sign * diff : a.symbol.localeCompare(b.symbol);
   });
 };
+
+/** `rows` arranged as in `order`; rows missing from it go last, in their current order. */
+export const applyOrder = (rows: readonly HoldingRow[], order: readonly StockSymbol[]): HoldingRow[] => {
+  const rank = new Map(order.map((symbol, i) => [symbol, i]));
+  return [...rows].sort((a, b) => (rank.get(a.symbol) ?? order.length) - (rank.get(b.symbol) ?? order.length));
+};
